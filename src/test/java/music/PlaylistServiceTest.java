@@ -1,132 +1,122 @@
+
 package music;
-// Проверка для коммита
+
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import music.model.Playlist;
 import music.model.Track;
+import music.monitoring.MusicMetrics;
 import music.repository.InMemoryPlaylistRepository;
 import music.repository.PlaylistRepository;
-import music.service.PlaylistService;
+import music.service.MusicPlaybackService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-public class PlaylistServiceTest {
+class MusicPlaybackServiceTest {
 
     private PlaylistRepository repository;
-    private PlaylistService service;
+    private SimpleMeterRegistry registry;
+    private MusicPlaybackService service;
     private Playlist playlist;
-    private Track track;
 
     @BeforeEach
     void setUp() {
         repository = new InMemoryPlaylistRepository();
-        service = new PlaylistService(repository);
+
+        registry = new SimpleMeterRegistry();
+
+        MusicMetrics metrics = new MusicMetrics(registry);
+
+        service = new MusicPlaybackService(
+                repository,
+                metrics
+        );
 
         playlist = new Playlist(1, "Мои любимые");
-        track = new Track(1, "Believer", "Imagine Dragons");
+
+        playlist.getTracks().add(
+                new Track(
+                        1,
+                        "Believer",
+                        "Imagine Dragons",
+                        true
+                )
+        );
+
+        playlist.getTracks().add(
+                new Track(
+                        2,
+                        "Thunder",
+                        "Imagine Dragons",
+                        false
+                )
+        );
 
         repository.save(playlist);
     }
 
     @Test
-    void shouldAddTrackToPlaylist() {
-        service.addTrack(1, track);
+    void shouldCountSuccessfulPlayback() {
 
-        assertEquals(1, playlist.getTracks().size());
-        assertTrue(playlist.getTracks().contains(track));
+        service.playTrack(1, 1);
+
+        assertEquals(
+                1.0,
+                registry.counter("music.operations").count()
+        );
+
+        assertEquals(
+                1.0,
+                registry.counter("music.operations.success").count()
+        );
+
+        assertEquals(
+                0.0,
+                registry.counter("music.operations.error").count()
+        );
     }
 
     @Test
-    void shouldNotAddSameTrackTwice() {
-        service.addTrack(1, track);
+    void shouldCountUnavailableTrack() {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> service.addTrack(1, track)
+                () -> service.playTrack(1, 2)
         );
 
-        assertEquals(1, playlist.getTracks().size());
-    }
+        assertEquals(
+                1.0,
+                registry.counter("music.operations").count()
+        );
 
-    @Test
-    void sameTrackCanBeAddedToDifferentPlaylists() {
-        Playlist anotherPlaylist =
-                new Playlist(2, "Для тренировки");
+        assertEquals(
+                0.0,
+                registry.counter("music.operations.success").count()
+        );
 
-        repository.save(anotherPlaylist);
-
-        service.addTrack(1, track);
-        service.addTrack(2, track);
-
-        assertEquals(1, playlist.getTracks().size());
-        assertEquals(1, anotherPlaylist.getTracks().size());
-    }
-
-    @Test
-    void shouldThrowExceptionWhenPlaylistDoesNotExist() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> service.addTrack(999, track)
+        assertEquals(
+                1.0,
+                registry.counter("music.operations.error").count()
         );
     }
 
     @Test
-    void shouldAddDifferentTracksToPlaylist() {
-        Track secondTrack =
-                new Track(2, "Thunder", "Imagine Dragons");
-
-        service.addTrack(1, track);
-        service.addTrack(1, secondTrack);
-
-        assertEquals(2, playlist.getTracks().size());
-        assertTrue(playlist.getTracks().contains(track));
-        assertTrue(playlist.getTracks().contains(secondTrack));
-    }
-
-    @Test
-    void shouldRejectTrackWithSameId() {
-        Track sameTrack =
-                new Track(1, "Believer (копия)", "Другой исполнитель");
-
-        service.addTrack(1, track);
+    void shouldCountMissingTrack() {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> service.addTrack(1, sameTrack)
+                () -> service.playTrack(1, 999)
         );
 
-        assertEquals(1, playlist.getTracks().size());
-    }
-    @Test
-    void shouldCreateEmptyPlaylist() {
-        Playlist empty = new Playlist(3, "Новый");
+        assertEquals(
+                1.0,
+                registry.counter("music.operations").count()
+        );
 
-        assertTrue(empty.getTracks().isEmpty());
-    }
-
-    @Test
-    void shouldLogErrorWhenRepositorySaveFails() {
-
-        PlaylistRepository failingRepository = new PlaylistRepository() {
-
-            @Override
-            public void save(Playlist playlist) {
-                throw new IllegalStateException("Repository unavailable");
-            }
-
-            @Override
-            public Playlist findById(int id) {
-                return playlist;
-            }
-        };
-
-        PlaylistService failingService =
-                new PlaylistService(failingRepository);
-
-        assertThrows(
-                IllegalStateException.class,
-                () -> failingService.addTrack(1, track)
+        assertEquals(
+                1.0,
+                registry.counter("music.operations.error").count()
         );
     }
-
 }
